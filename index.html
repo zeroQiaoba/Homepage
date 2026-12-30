@@ -44,7 +44,25 @@
         <a href="mailto:zheng.lian.zeroqiaoba@gmail.com">[Email]</a>
         <a href="https://scholar.google.com/citations?user=S34nWz0AAAAJ&hl=en&oi=ao">[Google Scholar]</a>
         <a href="https://github.com/zeroQiaoba">[Github]</a>
-        <a href="https://drive.google.com/file/d/1jwjIZRgA9yqqZk-5UMBX_AcensFOlO5V/view?usp=sharing">[CV(Eng)]</a>
+        <a id="english-cv" href="https://drive.google.com/file/d/1jwjIZRgA9yqqZk-5UMBX_AcensFOlO5V/view?usp=sharing">[CV(Eng)]</a>
+        <script>
+          // Keep Drive available until the first verified build is published.
+          const cvLink = document.getElementById('english-cv');
+          const cvUrl = 'https://raw.githubusercontent.com/zeroQiaoba/Homepage/main/CV_Eng.pdf';
+          cvLink.addEventListener('click', async event => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            try {
+              const response = await fetch(cvUrl, { signal: AbortSignal.timeout(12000) });
+              if (!response.ok) throw new Error('CV unavailable');
+              const pdf = await response.blob();
+              if (await pdf.slice(0, 5).text() !== '%PDF-') throw new Error('Invalid PDF');
+              location.assign(URL.createObjectURL(pdf.slice(0, pdf.size, 'application/pdf')));
+            } catch {
+              location.assign(cvLink.href);
+            }
+          });
+        </script>
         <a href="https://drive.google.com/file/d/1yJvi_xKolHSXX32zbQ9zXtC4ewlhTBeJ/view?usp=sharing">[CV(Chi)]</a>
       </p>
     </td>

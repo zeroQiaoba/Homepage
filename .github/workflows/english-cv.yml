@@ -1,0 +1,74 @@
+name: Publish English CV
+on:
+  schedule:
+    - cron: '37 22 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+concurrency: publish-english-cv
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Retrieve private Overleaf source
+        id: source
+        env:
+          OVERLEAF_TOKEN: ${{ secrets.OVERLEAF_TOKEN }}
+        run: |
+          set -eu
+          if [ -z "$OVERLEAF_TOKEN" ]; then
+            echo "::warning::Set the OVERLEAF_TOKEN repository secret to start CV sync."
+            exit 0
+          fi
+          export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$RUNNER_TEMP/askpass"
+          printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$OVERLEAF_TOKEN"' > "$GIT_ASKPASS"
+          chmod 700 "$GIT_ASKPASS"
+          git clone -q https://git@git.overleaf.com/66c83f3cbb56f53bf54bf336 "$RUNNER_TEMP/cv"
+          cd "$RUNNER_TEMP/cv"
+          test -f main.tex
+          if find . -type l -print -quit | grep -q .; then exit 1; fi
+          rev=$(git rev-parse HEAD)
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ -f "$GITHUB_WORKSPACE/CV_Eng.pdf" ] && [ "$rev" = "$(cat "$GITHUB_WORKSPACE/.github/cv-revision" 2>/dev/null || true)" ]; then
+            exit 0
+          fi
+          node "$GITHUB_WORKSPACE/.github/scripts/prepare-cv.mjs"
+          echo "revision=$rev" >> "$GITHUB_OUTPUT"
+      - name: Compile privately and validate PDF
+        if: steps.source.outputs.revision != ''
+        run: |
+          set -eu
+          mkdir "$RUNNER_TEMP/pdf"
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP/cv:/src:ro" -v "$RUNNER_TEMP/pdf:/out" \
+            -e HOME=/tmp -w /src --entrypoint sh ghcr.io/xu-cheng/texlive-full:latest \
+            -ec 'for pass in 1 2; do xelatex -no-shell-escape -halt-on-error -interaction=batchmode -output-directory=/out main.tex; done' \
+            > "$RUNNER_TEMP/build.log" 2>&1 || { echo "::error::Container or XeLaTeX build failed. Check main.tex and the compiler."; exit 1; }
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq poppler-utils
+          file="$RUNNER_TEMP/pdf/main.pdf"
+          test -s "$file" && test ! -L "$file" || exit 1
+          pdfinfo "$file" >/dev/null
+          pdftotext -f 1 -l 1 "$file" - | grep -qi 'Zheng Lian'
+      - name: Publish verified PDF and revision
+        if: steps.source.outputs.revision != ''
+        env:
+          REVISION: ${{ steps.source.outputs.revision }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          cp "$RUNNER_TEMP/pdf/main.pdf" CV_Eng.pdf
+          echo "$REVISION" > .github/cv-revision
+          git add -- CV_Eng.pdf .github/cv-revision
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Refresh English CV from Overleaf"
+          gh auth setup-git
+          git push origin HEAD:main
