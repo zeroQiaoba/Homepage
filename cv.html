@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Zheng Lian · CV</title>
+  <style>
+    body { margin:0; height:100vh; height:100dvh; display:flex; flex-direction:column; background:#f4f5f7; color:#233852; font:16px Georgia,serif }
+    header { display:flex; flex-wrap:wrap; align-items:center; gap:12px 20px; padding:14px 4%; background:white; border-bottom:1px solid #ccc }
+    strong { margin-right:auto }
+    a { color:#214f91; text-underline-offset:3px }
+    iframe { flex:1; width:100%; min-height:0; border:0 }
+    p { margin:auto; padding:24px; text-align:center }
+  </style>
+</head>
+<body>
+  <header>
+    <strong><a href="index.html">Zheng Lian</a> · <span id="label">CV</span></strong>
+    <a id="alternate">GitHub preview</a>
+    <a id="download" hidden>Download PDF</a>
+  </header>
+  <p id="status" role="status">Loading PDF…</p>
+  <script>
+    const zh = new URLSearchParams(location.search).get('lang') === 'zh';
+    const file = zh ? 'CV_Chi.pdf' : 'CV_Eng.pdf';
+    const title = zh ? '中文简历' : 'English CV';
+    document.documentElement.lang = zh ? 'zh-CN' : 'en';
+    document.title = 'Zheng Lian · ' + title;
+    document.querySelector('#label').textContent = title;
+    const alternate = document.querySelector('#alternate');
+    const download = document.querySelector('#download');
+    const message = document.querySelector('#status');
+    alternate.href = 'https://github.com/zeroQiaoba/Homepage/blob/main/' + file;
+    if (zh) {
+      alternate.textContent = 'GitHub 预览';
+      download.textContent = '下载 PDF';
+      message.textContent = '正在加载简历…';
+    }
+    async function preview() {
+      try {
+        if (navigator.pdfViewerEnabled === false) {
+          location.replace(alternate.href);
+          return;
+        }
+        const response = await fetch('https://raw.githubusercontent.com/zeroQiaoba/Homepage/main/' + file,
+          {cache:'no-cache', signal:AbortSignal.timeout(20000)});
+        if (!response.ok) throw new Error();
+        const pdf = await response.blob();
+        if (await pdf.slice(0,5).text() !== '%PDF-') throw new Error();
+        const url = URL.createObjectURL(pdf.slice(0, pdf.size, 'application/pdf'));
+        const frame = document.createElement('iframe');
+        frame.title = title;
+        frame.src = url;
+        message.replaceWith(frame);
+        download.href = url;
+        download.download = file;
+        download.hidden = false;
+      } catch {
+        message.textContent = zh ? '加载失败，请点击上方的 GitHub 预览。' : 'Could not load the PDF. Use GitHub preview above.';
+      }
+    }
+    preview();
+  </script>
+</body>
+</html>
