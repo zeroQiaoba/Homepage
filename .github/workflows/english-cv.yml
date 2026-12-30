@@ -1,5 +1,10 @@
 name: Publish English CV
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/english-cv.yml'
+      - '.github/scripts/prepare-cv.mjs'
   schedule:
     - cron: '37 22 * * *'
   workflow_dispatch:
