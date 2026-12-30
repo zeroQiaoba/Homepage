@@ -1,0 +1,83 @@
+name: Publish Chinese CV
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/chinese-cv.yml'
+  schedule:
+    - cron: '57 22 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+concurrency: publish-chinese-cv
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Retrieve private Overleaf source
+        id: source
+        env:
+          OVERLEAF_TOKEN: ${{ secrets.OVERLEAF_TOKEN }}
+        run: |
+          set -eu
+          if [ -z "$OVERLEAF_TOKEN" ]; then
+            echo "::warning::Set the OVERLEAF_TOKEN repository secret to start CV sync."
+            exit 0
+          fi
+          export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$RUNNER_TEMP/askpass"
+          printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$OVERLEAF_TOKEN"' > "$GIT_ASKPASS"
+          chmod 700 "$GIT_ASKPASS"
+          git clone -q https://git@git.overleaf.com/6715de7a5561747b01cd13bb "$RUNNER_TEMP/cv"
+          cd "$RUNNER_TEMP/cv"
+          if [ ! -f main.tex ]; then
+            mapfile -t roots < <(grep -El '^[[:space:]]*\\documentclass' ./*.tex)
+            if [ "${#roots[@]}" != 1 ]; then echo "::error::Cannot identify Chinese CV root"; exit 1; fi
+            ln -T "${roots[0]}" main.tex
+          fi
+          if find . -type l -print -quit | grep -q .; then exit 1; fi
+          rev=$(git rev-parse HEAD)
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ -f "$GITHUB_WORKSPACE/CV_Chi.pdf" ] && [ "$rev" = "$(cat "$GITHUB_WORKSPACE/.github/cv-chi-revision" 2>/dev/null || true)" ]; then
+            exit 0
+          fi
+          echo "revision=$rev" >> "$GITHUB_OUTPUT"
+      - name: Compile privately and validate PDF
+        if: steps.source.outputs.revision != ''
+        run: |
+          set -eu
+          mkdir "$RUNNER_TEMP/pdf"
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP/cv:/src:ro" -v "$RUNNER_TEMP/pdf:/out" \
+            -e HOME=/tmp -w /src --entrypoint sh ghcr.io/xu-cheng/texlive-full:latest \
+            -ec 'for pass in 1 2; do xelatex -no-shell-escape -halt-on-error -interaction=batchmode -output-directory=/out main.tex; done' \
+            > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E "^! (LaTeX Error: File .{1,60} not found|Package [a-zA-Z0-9-]+ Error:|Undefined control sequence|Missing number|Extra |Emergency stop)" "$RUNNER_TEMP/pdf/main.log" | cut -c1-65 | head -3 || true; echo "::error::Chinese CV build failed."; exit 1; }
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq poppler-utils
+          file="$RUNNER_TEMP/pdf/main.pdf"
+          test -s "$file" && test ! -L "$file" || exit 1
+          pdfinfo "$file" >/dev/null
+          pdftotext -f 1 -l 1 "$file" - | tr -d '[:space:]' | grep -Ei '连政|ZhengLian|LianZheng' >/dev/null
+          pdftotext "$file" - | grep -P '[\x{4e00}-\x{9fff}]' >/dev/null
+      - name: Publish verified PDF and revision
+        if: steps.source.outputs.revision != ''
+        env:
+          REVISION: ${{ steps.source.outputs.revision }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          cp "$RUNNER_TEMP/pdf/main.pdf" CV_Chi.pdf
+          echo "$REVISION" > .github/cv-chi-revision
+          git add -- CV_Chi.pdf .github/cv-chi-revision
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Refresh Chinese CV from Overleaf"
+          gh auth setup-git
+          git pull --rebase origin main
+          git push origin HEAD:main
